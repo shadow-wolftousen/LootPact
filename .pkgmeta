@@ -1,0 +1,17 @@
+package-as: LootPact
+enable-nolib-creation: no
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+ignore:
+  - .git
+  - .github
+  - .gitignore
+  - .pkgmeta
+  - readme.md
+  - CHANGELOG.md
+  - BLIZZARD_API_REQUEST.md
+  - tools
+  - Media/LootPactIcon.png

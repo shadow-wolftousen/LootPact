@@ -1,0 +1,49 @@
+name: Release to CurseForge
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version override (e.g. 1.0.1)"
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  package-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine release version
+        id: ver
+        run: |
+          if [ -n "${{ github.event.inputs.version }}" ]; then
+            VERSION="${{ github.event.inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          SHORT_SHA="${GITHUB_SHA::8}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "stamp=${VERSION}-cf-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Stamp version & build integrity Manifest.lua
+        run: |
+          python3 tools/build_manifest.py \
+            --version "${{ steps.ver.outputs.version }}" \
+            --release-stamp "${{ steps.ver.outputs.stamp }}"
+
+      - name: Package and upload to CurseForge & GitHub Releases
+        uses: BigWigsMods/packager@v2
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: -d
