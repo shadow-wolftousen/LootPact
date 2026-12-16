@@ -1208,7 +1208,11 @@ function MainFrame.RefreshPartyTab()
     local sizeTag = inRaid and (" (" .. tostring(numTotal) .. " raiders)") or ""
 
     if isLeader then
-        mainFrame.partyHeaderFS:SetText("|cff33ccff" .. grpLabel .. " Leader" .. sizeTag .. "|r  -  Showing |cffffd100" .. dungeonName .. "|r:")
+        if LockManager.IsLocked() then
+            mainFrame.partyHeaderFS:SetText("|cff33ccff" .. grpLabel .. " Leader" .. sizeTag .. "|r  -  Locked (group vote to change)  |cffaaaaaa(" .. dungeonName .. ")|r")
+        else
+            mainFrame.partyHeaderFS:SetText("|cff33ccff" .. grpLabel .. " Leader" .. sizeTag .. "|r  -  |cff55ff55Unlocked|r (only LootPact user)  |cffaaaaaa(" .. dungeonName .. ")|r")
+        end
     else
         local leader = Compat.GetShortName(LockManager.lockedByLeader or "Leader")
         if not LockManager.HasOtherAddonUsers() then

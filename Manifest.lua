@@ -9,13 +9,13 @@ ns.Manifest = {
     version = "1.0.0",
     build = "1.0.0-forever",
     fileCount = 14,
-    manifestDigest = "2987fe3452c8669f",
+    manifestDigest = "1d6f8c64f3d5f335",
     probes = {
-        ["Comm"] = "Comm.lua:1381",
+        ["Comm"] = "Comm.lua:1442",
         ["Core"] = "Core.lua:235",
         ["Eligibility"] = "Eligibility.lua:278",
         ["Integrity"] = "Integrity.lua:80",
-        ["LockManager"] = "LockManager.lua:949",
+        ["LockManager"] = "LockManager.lua:940",
         ["RollHandler"] = "RollHandler.lua:353",
     },
 }

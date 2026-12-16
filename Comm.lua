@@ -338,16 +338,58 @@ function Comm.SendChangeRequest()
         return false
     end
 
+    local selfFull = Compat.GetUnitFullName("player")
     LockManager.awaitingApproval = true
+    -- Track our own outgoing request locally so votes from all peers (even when leader is requester) resolve cleanly
+    if selfFull then
+        LockManager.AddPendingChangeRequest(selfFull, reqID, changes)
+    end
     Comm.SendDirect("REQ_CHG|" .. reqID .. "|" .. listStr)
     LockManager.NotifyChanged("request_sent")
-    Print("Change vote sent to the party for approval (" .. tostring(#changes) .. " item(s)).")
+    Print("Change vote sent to the " .. string.lower(Compat.GetGroupLabel()) .. " for approval (" .. tostring(#changes) .. " item(s)).")
+
+    -- Fallback timeout on requester in case no single coordinator broadcasts RES_CHG
+    if C_Timer and C_Timer.After then
+        C_Timer.After(VOTE_TIMEOUT_SECONDS + 1, function()
+            local pending = LockManager.GetPendingRequest(reqID)
+            if pending and pending.playerName == selfFull then
+                local yesCount, noCount = LockManager.GetChangeVoteTally(pending)
+                local approved = (yesCount > noCount and yesCount > 0)
+                Comm.FinalizeChangeRequest(reqID, approved, yesCount, noCount)
+            end
+        end)
+    end
     return true
 end
 
--- Leader finalizes a change-request vote and broadcasts the authoritative result
+-- Determine whether THIS client should broadcast RES_CHG for a resolved vote
+-- (leader when leader is not the requester; otherwise the requester or first non-requester voter).
+local function ShouldBroadcastChangeResult(req)
+    if not req then return false end
+    local selfFull = Compat.GetUnitFullName("player")
+    local isLeader = UnitIsGroupLeader and UnitIsGroupLeader("player")
+    if isLeader and req.playerName ~= selfFull then
+        return true
+    end
+    -- If the leader IS the requester (or leader has no addon), let the alphabetically first eligible voter broadcast
+    local leaderName = LockManager.GetPartyLeaderName()
+    if leaderName == req.playerName or (leaderName and not (LockManager.GetMember(leaderName) and LockManager.GetMember(leaderName).hasAddon)) then
+        local firstVoter = nil
+        for voterName in pairs(req.eligible or {}) do
+            if not firstVoter or voterName < firstVoter then
+                firstVoter = voterName
+            end
+        end
+        if firstVoter == selfFull then
+            return true
+        end
+    end
+    return false
+end
+
+-- Finalize a change-request vote once majority outcome (or timeout) is reached.
+-- Works identically whether a regular member OR the party/raid leader requested the change!
 function Comm.FinalizeChangeRequest(reqID, approved, yesCount, noCount)
-    if not UnitIsGroupLeader or not UnitIsGroupLeader("player") then return end
     local req = LockManager.GetPendingRequest(reqID)
     if not req then return end
 
@@ -355,6 +397,7 @@ function Comm.FinalizeChangeRequest(reqID, approved, yesCount, noCount)
         yesCount, noCount = LockManager.GetChangeVoteTally(req)
     end
 
+    local shouldBroadcast = ShouldBroadcastChangeResult(req)
     local resolved = LockManager.ResolvePendingRequest(reqID, approved)
     if not resolved then return end
 
@@ -366,34 +409,50 @@ function Comm.FinalizeChangeRequest(reqID, approved, yesCount, noCount)
         encoded[#encoded + 1] = tostring(ch.itemID) .. ":" .. oldCode .. ":" .. newCode
     end
 
-    local payload = table.concat({
-        "RES_CHG",
-        resolved.playerName,
-        resolved.id,
-        approved and "1" or "0",
-        tostring(yesCount or 0),
-        tostring(noCount or 0),
-        table.concat(encoded, ","),
-    }, "|")
-    Comm.SendDirect(payload)
+    if shouldBroadcast then
+        local payload = table.concat({
+            "RES_CHG",
+            resolved.playerName,
+            resolved.id,
+            approved and "1" or "0",
+            tostring(yesCount or 0),
+            tostring(noCount or 0),
+            table.concat(encoded, ","),
+        }, "|")
+        Comm.SendDirect(payload)
+    end
 
-    local verb = approved and "|cff55ff55Approved|r" or "|cffff5555Denied|r"
-    Print("Party vote " .. verb .. " (" .. tostring(yesCount or 0) .. "-" .. tostring(noCount or 0) .. ") for " .. resolved.shortName .. "'s change request.")
+    local selfFull = Compat.GetUnitFullName("player")
+    local tallyText = "(" .. tostring(yesCount or 0) .. "-" .. tostring(noCount or 0) .. ")"
+
+    if resolved.playerName == selfFull then
+        if approved then
+            LockManager.ApplyApprovedChanges(resolved.changes)
+            Print("|cff55ff55Approved " .. tallyText .. ":|r Your loot selection change (" .. tostring(#resolved.changes) .. " item(s)) passed group vote.")
+            Comm.SendHelloAndSync(true)
+        else
+            LockManager.ClearDraftChanges()
+            Print("|cffff5555Denied " .. tallyText .. ":|r The group voted down your loot selection change request.")
+        end
+    else
+        local verb = approved and "|cff55ff55Approved|r" or "|cffff5555Denied|r"
+        Print("Group vote " .. verb .. " " .. tallyText .. " for " .. resolved.shortName .. "'s change request.")
+    end
 
     if ns.ApprovalDialog and ns.ApprovalDialog.OnChangeRequestResolved then
         ns.ApprovalDialog.OnChangeRequestResolved(reqID)
     end
 
-    if approved and C_Timer and C_Timer.After then
+    if approved and resolved.playerName ~= selfFull and C_Timer and C_Timer.After then
         C_Timer.After(1.0, function()
-            if UnitIsGroupLeader and UnitIsGroupLeader("player") then
+            if IsInGroup and IsInGroup() and LockManager.GetMember(resolved.playerName) then
                 Comm.SendChallenge(resolved.playerName)
             end
         end)
     end
 end
 
--- Any party member (except requester) casts their Approve / Deny vote on a change request
+-- Any party/raid member (except requester) casts their Approve / Deny vote on a change request
 function Comm.SendChangeVote(reqID, approved)
     local req = LockManager.GetPendingRequest(reqID)
     if not req then return end
@@ -406,7 +465,7 @@ function Comm.SendChangeVote(reqID, approved)
     local _, yesCount, noCount, totalEligible, outcome = LockManager.RecordChangeVote(reqID, selfFull, approved)
     Print("Voted " .. (approved and "|cff55ff55Approve|r" or "|cffff5555Deny|r") .. " on " .. req.shortName .. "'s change request (" .. tostring(yesCount) .. "/" .. tostring(totalEligible) .. " approve).")
 
-    if UnitIsGroupLeader and UnitIsGroupLeader("player") and outcome then
+    if outcome then
         Comm.FinalizeChangeRequest(reqID, outcome == "approved", yesCount, noCount)
     end
 end
@@ -1068,16 +1127,14 @@ function Comm.OnAddonMessage(prefix, message, channel, sender)
                 ns.ApprovalDialog.ShowRequest(req)
             end
 
-            -- Leader manages vote timeout fallback (30s)
-            if isLeader and C_Timer and C_Timer.After then
+            -- Vote timeout fallback (30s) managed by designated broadcaster (works even if leader is the requester!)
+            if C_Timer and C_Timer.After then
                 C_Timer.After(VOTE_TIMEOUT_SECONDS, function()
-                    if UnitIsGroupLeader and UnitIsGroupLeader("player") then
-                        local pending = LockManager.GetPendingRequest(reqID)
-                        if pending then
-                            local yesCount, noCount = LockManager.GetChangeVoteTally(pending)
-                            local approved = (yesCount > noCount and yesCount > 0)
-                            Comm.FinalizeChangeRequest(reqID, approved, yesCount, noCount)
-                        end
+                    local pending = LockManager.GetPendingRequest(reqID)
+                    if pending and ShouldBroadcastChangeResult(pending) then
+                        local yesCount, noCount = LockManager.GetChangeVoteTally(pending)
+                        local approved = (yesCount > noCount and yesCount > 0)
+                        Comm.FinalizeChangeRequest(reqID, approved, yesCount, noCount)
                     end
                 end)
             end
@@ -1086,20 +1143,20 @@ function Comm.OnAddonMessage(prefix, message, channel, sender)
     end
 
     -- -----------------------------------------------------------------------
-    -- VOTE_CHG: Individual party member casts Approve/Deny vote on a change request
+    -- VOTE_CHG: Individual party/raid member casts Approve/Deny vote on a change request
     -- -----------------------------------------------------------------------
     if msgType == "VOTE_CHG" then
         local reqID, voteFlag = parts[2], parts[3]
         local approved = (voteFlag == "1")
         local req, yesCount, noCount, _, outcome = LockManager.RecordChangeVote(reqID, senderFull, approved)
-        if req and isLeader and outcome then
+        if req and outcome then
             Comm.FinalizeChangeRequest(reqID, outcome == "approved", yesCount, noCount)
         end
         return
     end
 
     -- -----------------------------------------------------------------------
-    -- RES_CHG: Final party vote result for a change request
+    -- RES_CHG: Final group vote result for a change request
     -- -----------------------------------------------------------------------
     if msgType == "RES_CHG" then
         local targetName, reqID, approvedFlag, yesStr, noStr, encodedList = parts[2], parts[3], parts[4], parts[5], parts[6], parts[7]
@@ -1107,9 +1164,13 @@ function Comm.OnAddonMessage(prefix, message, channel, sender)
         local tallyText = "(" .. tostring(yesStr or "0") .. "-" .. tostring(noStr or "0") .. ")"
         local changes = ParseChangeList(encodedList)
 
+        local hadPending = LockManager.GetPendingRequest(reqID) ~= nil
         LockManager.ResolvePendingRequest(reqID, approved)
         if ns.ApprovalDialog and ns.ApprovalDialog.OnChangeRequestResolved then
             ns.ApprovalDialog.OnChangeRequestResolved(reqID)
+        end
+        if not hadPending then
+            return
         end
 
         if targetName == selfFull then

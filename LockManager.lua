@@ -316,9 +316,6 @@ function LockManager.IsLocked()
     if not IsInGroup or not IsInGroup() then
         return false
     end
-    if UnitIsGroupLeader and UnitIsGroupLeader("player") then
-        return false
-    end
     if LockManager.leaderUnlockedSelf then
         return false
     end
@@ -390,12 +387,6 @@ function LockManager.UpdateGroupLockState()
         LockManager.awaitingApproval = false
         wipe(LockManager.partyMembers)
         wipe(LockManager.pendingRequests)
-    elseif isLeader then
-        LockManager.isLocked = false
-        LockManager.lockedByLeader = nil
-        LockManager.leaderUnlockedSelf = false
-        wipe(LockManager.draftChanges)
-        LockManager.awaitingApproval = false
     else
         local leader = LockManager.GetPartyLeaderName()
         if leader ~= LockManager.lockedByLeader then
