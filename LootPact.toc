@@ -2,11 +2,11 @@
 ## AllowLoadGameType: standard, camelot
 ## Title: LootPact
 ## Notes: Pre-configured dungeon boss loot preferences with party voting, auto-rolling, and mutual tamper detection for WoW: Forever.
-## Author: LootPact Contributors
+## Author: LootPact Shadow-Wolftousen
 ## Version: 1.0.0
 ## Category: Loot
 ## IconTexture: Interface\AddOns\LootPact\Media\LootPactIcon
-## X-Curse-Project-ID: YOUR_PROJECT_ID
+## X-Curse-Project-ID: 1878479
 ## X-LootPact-Build: 1.0.0-forever
 ## SavedVariables: LootPactDB
 ## SavedVariablesPerCharacter: LootPactCharDB
